@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026-2027 VectorFrost contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Verify component
+on:
+  push:
+    paths-ignore: ['**/*.md', 'screenshots/**', 'AUTHOR', 'LICENSE']
+  pull_request:
+    paths-ignore: ['**/*.md', 'screenshots/**', 'AUTHOR', 'LICENSE']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-cairo libxcursor1 shellcheck
+      - name: Check shell scripts
+        shell: bash
+        run: |
+          git ls-files -z '*.sh' '*/vector-btop' '*/Analyze Files and Duplicates' | xargs -0 -r shellcheck
+      - name: Test installer in an isolated home
+        shell: bash
+        run: |
+          export PATH="/usr/bin:$PATH"
+          HOME=$(mktemp -d)
+          export HOME
+          export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
+          export XDG_STATE_HOME="$HOME/.local/state" XDG_RUNTIME_DIR="$HOME"
+          unset ZDOTDIR
+          export GIO_USE_VFS=local
+          ./install.sh --help
+          bash -eu <<'TEST'
+          mkdir "$HOME/bin"
+          for tool in bash dirname realpath stat readlink sha256sum cut grep head tail cmp chmod mv cp rm mktemp mkdir cat python3; do
+            if command -v "$tool" >/dev/null; then ln -s "$(command -v "$tool")" "$HOME/bin/$tool"; fi
+          done
+          export PATH="$HOME/bin"
+          ./install.sh --check
+          ./install.sh
+          ./install.sh
+          ./install.sh --verify
+          ./install.sh --uninstall
+          if ./install.sh --verify; then exit 1; fi
+          TEST
